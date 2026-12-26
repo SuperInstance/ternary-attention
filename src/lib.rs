@@ -5,8 +5,6 @@
 //! Provides TernaryAttention with softmax, multi-head attention, cross-attention
 //! between ternary sequences, and attention pattern visualization as data.
 
-
-
 /// A ternary value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ternary {
@@ -84,7 +82,11 @@ pub fn matmul(a: &Matrix, b: &Matrix) -> Matrix {
 pub fn linear_projection(input: &[f64], weight: &Matrix, bias: &[f64]) -> Vec<f64> {
     let input_matrix: Matrix = vec![input.to_vec()];
     let projected = matmul(&input_matrix, weight);
-    projected[0].iter().zip(bias.iter()).map(|(&x, &b)| x + b).collect()
+    projected[0]
+        .iter()
+        .zip(bias.iter())
+        .map(|(&x, &b)| x + b)
+        .collect()
 }
 
 /// Scaled dot-product attention.
@@ -140,7 +142,9 @@ pub fn ternary_to_dense(sequence: &[Ternary], dim: usize) -> Matrix {
         .iter()
         .map(|&t| {
             let base = t.to_f64();
-            (0..dim).map(|i| base * (i as f64 + 1.0) / dim as f64).collect()
+            (0..dim)
+                .map(|i| base * (i as f64 + 1.0) / dim as f64)
+                .collect()
         })
         .collect()
 }
@@ -306,10 +310,9 @@ impl AttentionPattern {
         } else {
             return true;
         };
-        self.weights.iter().all(|row| {
-            row.iter()
-                .all(|&w| (w - uniform_w).abs() < tolerance)
-        })
+        self.weights
+            .iter()
+            .all(|row| row.iter().all(|&w| (w - uniform_w).abs() < tolerance))
     }
 
     /// Convert to a flat heatmap string for debugging.
@@ -377,7 +380,11 @@ pub fn masked_attention(
 
     let mut attention_weights = vec![vec![0.0; n_k]; n_q];
     for i in 0..n_q {
-        let valid: Vec<f64> = scores[i].iter().filter(|&&s| s > f64::NEG_INFINITY / 2.0).cloned().collect();
+        let valid: Vec<f64> = scores[i]
+            .iter()
+            .filter(|&&s| s > f64::NEG_INFINITY / 2.0)
+            .cloned()
+            .collect();
         if valid.is_empty() {
             attention_weights[i][i.min(n_k - 1)] = 1.0;
             continue;
