@@ -4,6 +4,13 @@
 //!
 //! Provides TernaryAttention with softmax, multi-head attention, cross-attention
 //! between ternary sequences, and attention pattern visualization as data.
+//! Nothing here is trained: there are no learned weights.
+//!
+//! The matrix functions return empty results when the shapes do not fit.
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
 
 /// A ternary value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -54,17 +61,25 @@ pub type Matrix = Vec<Vec<f64>>;
 /// Create an identity matrix of size n.
 pub fn identity(n: usize) -> Matrix {
     let mut m = vec![vec![0.0; n]; n];
-    for i in 0..n {
-        m[i][i] = 1.0;
+    for (i, row) in m.iter_mut().enumerate() {
+        row[i] = 1.0;
     }
     m
 }
 
-/// Matrix multiply (a: k×m, b: m×n) -> k×n.
+/// `true` if every row of `m` has `width` entries.
+fn has_width(m: &Matrix, width: usize) -> bool {
+    m.iter().all(|row| row.len() == width)
+}
+
+/// Matrix multiply (a: k×m, b: m×n) -> k×n. Empty if the shapes do not fit.
 pub fn matmul(a: &Matrix, b: &Matrix) -> Matrix {
     let k = a.len();
-    let m = a[0].len();
-    let n = b[0].len();
+    let m = b.len();
+    let n = b.first().map_or(0, Vec::len);
+    if m == 0 || !has_width(a, m) || !has_width(b, n) {
+        return vec![];
+    }
     let mut result = vec![vec![0.0; n]; k];
     for i in 0..k {
         for j in 0..n {
@@ -78,10 +93,13 @@ pub fn matmul(a: &Matrix, b: &Matrix) -> Matrix {
     result
 }
 
-/// Linear projection: input × weight + bias.
+/// Linear projection: input × weight + bias. Empty if the shapes do not fit.
 pub fn linear_projection(input: &[f64], weight: &Matrix, bias: &[f64]) -> Vec<f64> {
     let input_matrix: Matrix = vec![input.to_vec()];
     let projected = matmul(&input_matrix, weight);
+    if projected.first().map(Vec::len) != Some(bias.len()) {
+        return vec![];
+    }
     projected[0]
         .iter()
         .zip(bias.iter())
@@ -89,13 +107,38 @@ pub fn linear_projection(input: &[f64], weight: &Matrix, bias: &[f64]) -> Vec<f6
         .collect()
 }
 
-/// Scaled dot-product attention.
+/// Whether Q, K, V and `scale` can be used together. No queries, keys or
+/// values of different counts, ragged rows, or a zero or non-finite scale
+/// cannot.
+fn shapes_fit(queries: &Matrix, keys: &Matrix, values: &Matrix, scale: f64) -> bool {
+    let (Some(k), Some(v)) = (keys.first(), values.first()) else {
+        return false;
+    };
+    scale.is_finite()
+        && scale != 0.0
+        && keys.len() == values.len()
+        && has_width(queries, k.len())
+        && has_width(keys, k.len())
+        && has_width(values, v.len())
+}
+
+/// One empty row per query: what there is to say when nothing can be attended.
+fn nothing(queries: &Matrix) -> (Matrix, Matrix) {
+    let rows = vec![vec![]; queries.len()];
+    (rows.clone(), rows)
+}
+
+/// Scaled dot-product attention. Each result row is empty if there are no keys
+/// or the shapes do not fit.
 pub fn scaled_dot_product_attention(
     queries: &Matrix,
     keys: &Matrix,
     values: &Matrix,
     scale: f64,
 ) -> (Matrix, Matrix) {
+    if !shapes_fit(queries, keys, values, scale) {
+        return nothing(queries);
+    }
     let n_q = queries.len();
     let n_k = keys.len();
     let d_k = keys[0].len();
@@ -191,12 +234,16 @@ pub struct MultiHeadAttention {
 }
 
 impl MultiHeadAttention {
-    pub fn new(n_heads: usize, dim: usize) -> Self {
-        MultiHeadAttention {
+    /// `None` unless `dim` is a positive multiple of `n_heads`.
+    pub fn new(n_heads: usize, dim: usize) -> Option<Self> {
+        if n_heads == 0 || dim == 0 || !dim.is_multiple_of(n_heads) {
+            return None;
+        }
+        Some(MultiHeadAttention {
             n_heads,
             dim,
             head_dim: dim / n_heads,
-        }
+        })
     }
 
     /// Compute multi-head self-attention on ternary sequence.
@@ -268,9 +315,14 @@ impl AttentionPattern {
         }
     }
 
-    /// Get the attention weight from source position i to target position j.
+    /// Get the attention weight from source position i to target position j, or
+    /// NaN outside the matrix.
     pub fn weight(&self, i: usize, j: usize) -> f64 {
-        self.weights[i][j]
+        self.weights
+            .get(i)
+            .and_then(|row| row.get(j))
+            .copied()
+            .unwrap_or(f64::NAN)
     }
 
     /// Get the most attended position for each source.
@@ -280,7 +332,7 @@ impl AttentionPattern {
             .map(|row| {
                 row.iter()
                     .enumerate()
-                    .max_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap())
+                    .max_by(|(_, a), (_, b)| a.total_cmp(b))
                     .map(|(idx, _)| idx)
                     .unwrap_or(0)
             })
@@ -351,6 +403,9 @@ pub fn ternary_compatibility(query: &[Ternary], key: &[Ternary]) -> f64 {
         // Ternary compatibility: +1 for match, -1 for opposite, 0 for neutral
         score += q * k;
     }
+    if min_len == 0 {
+        return 0.0;
+    }
     score / min_len as f64
 }
 
@@ -361,6 +416,9 @@ pub fn masked_attention(
     values: &Matrix,
     scale: f64,
 ) -> (Matrix, Matrix) {
+    if !shapes_fit(queries, keys, values, scale) {
+        return nothing(queries);
+    }
     let n_q = queries.len();
     let n_k = keys.len();
     let d_k = keys[0].len();
@@ -482,7 +540,7 @@ mod tests {
 
     #[test]
     fn test_multi_head_attention() {
-        let mha = MultiHeadAttention::new(2, 4);
+        let mha = MultiHeadAttention::new(2, 4).unwrap();
         let seq = vec![Ternary::Neg, Ternary::Zero, Ternary::Pos, Ternary::Pos];
         let (output, head_weights) = mha.forward(&seq);
         assert_eq!(output.len(), 4);
@@ -597,5 +655,70 @@ mod tests {
         let (output, weights) = ca.forward(&source, &target);
         assert_eq!(output.len(), 1);
         assert_eq!(weights[0].len(), 4);
+    }
+
+    #[test]
+    fn test_heads_that_cannot_split_the_dimension_are_refused() {
+        for (h, d) in [(0, 4), (8, 4), (3, 4), (1, 0)] {
+            assert!(MultiHeadAttention::new(h, d).is_none(), "{h} {d}");
+        }
+    }
+
+    #[test]
+    fn test_empty_and_mismatched_input() {
+        let attn = TernaryAttention::new(4);
+        assert!(attn.self_attention(&[]).0.is_empty());
+        let seq = [Ternary::Pos, Ternary::Neg];
+        let (out, weights) = attn.forward(&seq, &[], &[]);
+        assert!(out.iter().chain(&weights).all(|r| r.is_empty()));
+        assert!(MultiHeadAttention::new(2, 4)
+            .unwrap()
+            .forward(&[])
+            .0
+            .is_empty());
+        assert_eq!(ternary_compatibility(&[], &[]), 0.0);
+        let a = vec![vec![1.0, 2.0]];
+        assert!(matmul(&a, &a).is_empty());
+        assert!(matmul(&a, &vec![]).is_empty());
+        assert!(linear_projection(&[1.0], &a, &[0.0]).is_empty());
+        for (out, _) in [
+            scaled_dot_product_attention(&a, &a, &vec![], 1.0),
+            masked_attention(&a, &a, &a, 0.0),
+        ] {
+            assert_eq!(out, vec![Vec::<f64>::new()]);
+        }
+    }
+
+    #[test]
+    fn test_attention_against_direct_formula() {
+        let mut s = 31u64;
+        let mut rnd = move || {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            (s % 7) as f64 / 3.0 - 1.0
+        };
+        for _ in 0..100 {
+            let mut m = |r: usize, c: usize| -> Matrix {
+                (0..r).map(|_| (0..c).map(|_| rnd()).collect()).collect()
+            };
+            let (q, k, v) = (m(3, 2), m(4, 2), m(4, 3));
+            for causal in [false, true] {
+                let (out, _) = if causal {
+                    masked_attention(&q, &k, &v, 1.5)
+                } else {
+                    scaled_dot_product_attention(&q, &k, &v, 1.5)
+                };
+                for i in 0..3 {
+                    let n = if causal { i + 1 } else { 4 };
+                    let e: Vec<f64> = (0..n).map(|j| (dot(&q[i], &k[j]) / 1.5).exp()).collect();
+                    let z: f64 = e.iter().sum();
+                    for c in 0..3 {
+                        let want: f64 = (0..n).map(|j| e[j] / z * v[j][c]).sum();
+                        assert!((out[i][c] - want).abs() < 1e-9);
+                    }
+                }
+            }
+        }
     }
 }

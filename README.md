@@ -2,7 +2,7 @@
 
 **Attention mechanisms for balanced ternary sequences in neural architectures.**
 
-`ternary-attention` implements scaled dot-product attention, multi-head attention, and cross-attention specialized for ternary-valued inputs from $\{-1, 0, +1\}$. It provides the mathematical foundations for ternary transformers, enabling structured attention analysis over ternary-encoded information.
+`ternary-attention` implements scaled dot-product attention, multi-head attention, and cross-attention specialized for ternary-valued inputs from $\{-1, 0, +1\}$. It provides the attention arithmetic (no training), enabling structured attention analysis over ternary-encoded information.
 
 ## Why It Matters
 
@@ -42,7 +42,7 @@ This preserves the sign and magnitude of the ternary value while creating a $d$-
 
 ### Multi-Head Attention
 
-Multi-head attention splits the $d$-dimensional representation into $h$ heads of dimension $d_h = d/h$, computes attention independently per head, and concatenates:
+Multi-head attention splits the $d$-dimensional representation into $h$ heads of dimension $d_h = d/h$, computes attention independently per head, and concatenates. `MultiHeadAttention::new` returns `None` unless $d$ is a positive multiple of $h$:
 
 $$\text{MultiHead}(X) = \text{Concat}(\text{head}_1, \ldots, \text{head}_h)$$
 
@@ -88,7 +88,7 @@ where $q_i, k_i \in \{-1, 0, +1\}$. The score ranges from $-1$ (perfectly opposi
 
 ```toml
 [dependencies]
-ternary-attention = "0.1"
+ternary-attention = "0.2"
 ```
 
 ```rust
@@ -106,7 +106,7 @@ for row in &weights {
 }
 
 // Multi-head attention (2 heads, 4-dim)
-let mha = MultiHeadAttention::new(2, 4);
+let mha = MultiHeadAttention::new(2, 4).unwrap();
 let (out, head_weights) = mha.forward(&seq);
 assert_eq!(head_weights.len(), 2);
 
@@ -134,11 +134,7 @@ let (cross_out, cross_w) = ca.forward(&source, &target);
 
 ## Architecture Notes
 
-Attention directly instantiates the SuperInstance conservation law **γ + η = C**. The softmax operation is a **partition function normalization**: it distributes a unit of "attention energy" across positions. Focused attention (low entropy) concentrates $\gamma$ — energy is directed at specific positions, creating structured order. Diffuse attention (high entropy) distributes $\eta$ — energy is spread uniformly, approaching maximum information entropy.
-
-The scaling factor $1/\sqrt{d}$ acts as a **thermodynamic regulator**: without it, large dot products would create near-deterministic attention (all energy concentrated at one position), violating the conservation bound by pushing $\gamma$ beyond $C$.
-
-Multi-head attention partitions the total energy $C$ across $h$ heads, each operating on $C/h$ effective energy. This ensures that no single head can dominate the representational budget.
+The softmax distributes one unit of "attention energy" across positions, which we like to read in **γ + η = C** terms: focused attention (low entropy) as order, diffuse attention (high entropy) as spread. That is a way of talking about it; the crate does not measure or enforce a conservation law. There are no learned weights, and empty or mismatched input gives empty results.
 
 ## References
 
@@ -146,6 +142,20 @@ Multi-head attention partitions the total energy $C$ across $h$ heads, each oper
 - Bahdanau, D. et al. *Neural Machine Translation by Jointly Learning to Align and Translate.* ICLR 2015. — Additive attention.
 - Li, Y. et al. *Ternary Weight Networks.* arXiv:1605.04711, 2016. — Quantization to $\{-1, 0, +1\}$.
 - Jaynes, E.T. *Information Theory and Statistical Mechanics.* Physical Review 1957. — Maximum entropy principle.
+
+## Install
+
+```toml
+[dependencies]
+ternary-attention = "0.2"
+```
+
+The current release number is listed on crates.io (see crates.io).
+
+## Version history
+
+- **0.2.0** (see crates.io): Impossible head counts are refused, and empty input no longer panics.
+- **0.1.0** (see crates.io): first release.
 
 ## License
 

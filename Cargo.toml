@@ -1,6 +1,8 @@
 [package]
 name = "ternary-attention"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
+exclude = ["AGENT.md", "AGENTS.md", "CLAUDE.md", "memory/", ".gcconfig", "target/"]
+repository = "https://github.com/SuperInstance/ternary-attention"
 description = "Attention mechanisms adapted for ternary inputs on {-1, 0, +1}"
